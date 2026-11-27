@@ -578,15 +578,27 @@ def sidebar_user_profile(user: dict) -> None:
     full_name = user.get("fullName") or user.get("username", "Operator")
     assigned_loc = user.get("assignedLocation")
 
-    if role == "EMPLOYEE":
-        st.markdown("""
-        <style>
-        [data-testid="stSidebarNav"] li:has(a[href*="Model_Training"]),
-        [data-testid="stSidebarNav"] li:has(a[href*="Sensor_Registry"]) {
-            display: none !important;
-        }
-        </style>
-        """, unsafe_allow_html=True)
+    # Replace Streamlit's default page list with a collapsible dropdown menu
+    st.markdown(
+        '<style>[data-testid="stSidebarNav"] { display: none !important; }</style>',
+        unsafe_allow_html=True,
+    )
+    pages = [
+        ("app.py", "Dashboard"),
+        ("pages/1_Inventory.py", "Inventory"),
+        ("pages/2_Environment.py", "Environment"),
+        ("pages/3_Alerts.py", "Alerts"),
+        ("pages/4_Model_Training.py", "Model Training"),
+        ("pages/5_Sensor_Registry.py", "Sensor Registry"),
+        ("pages/6_Camera.py", "Camera"),
+        ("pages/7_Simulator.py", "Simulator"),
+    ]
+    manager_only = {"pages/4_Model_Training.py", "pages/5_Sensor_Registry.py"}
+    with st.sidebar.expander("☰ Navigation", expanded=False):
+        for path, label in pages:
+            if role == "EMPLOYEE" and path in manager_only:
+                continue
+            st.page_link(path, label=label)
 
     loc_text = "Scope: All Zones" if role == "MANAGER" else f"Zone: {(assigned_loc or 'Unassigned').capitalize()}"
 
