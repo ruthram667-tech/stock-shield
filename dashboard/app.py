@@ -100,42 +100,41 @@ if st.sidebar.button("Refresh Now", use_container_width=True):
     st.rerun()
 
 # ─── Simulator & Hardware Mode Controls (Manager Only) ──────────────────────
+sim_status = api.fetch_simulator_status()
+sim_running = sim_status.get("simulatorEnabled", True)
+
 if is_manager:
     st.sidebar.divider()
-    st.sidebar.markdown('<div class="section-header">Hardware / Simulator Mode</div>', unsafe_allow_html=True)
+    st.sidebar.markdown('<div class="section-header">Telemetry Source Mode</div>', unsafe_allow_html=True)
 
-    if "sim_running" not in st.session_state:
-        st.session_state.sim_running = True
-
-    if st.session_state.sim_running:
+    if sim_running:
         st.sidebar.markdown("""
-<div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+<div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
   <div style="width: 10px; height: 10px; border-radius: 50%; background: #5B9A6F; animation: pulse-gentle 2s ease-in-out infinite;"></div>
-  <span style="font-size: 0.78rem; color: #5B9A6F; font-weight: 500;">Simulator Active</span>
+  <span style="font-size: 0.8rem; color: #5B9A6F; font-weight: 600;">Simulation Active</span>
 </div>
 """, unsafe_allow_html=True)
-        if st.sidebar.button("Switch to Hardware Only (Reset Fake Data)", use_container_width=True, type="primary"):
-            api.reset_hardware_mode()
-            st.session_state.sim_running = False
-            st.toast("Switched to Hardware Mode! All fake records cleared.")
+        if st.sidebar.button("Stop Simulation (Hardware Only)", use_container_width=True, type="primary"):
+            res = api.stop_simulator()
+            st.toast(res.get("message", "Simulator stopped. Showing hardware readings only."))
             st.rerun()
     else:
         st.sidebar.markdown("""
-<div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+<div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
   <div style="width: 10px; height: 10px; border-radius: 50%; background: #C8956C;"></div>
-  <span style="font-size: 0.78rem; color: #C8956C; font-weight: 500;">Hardware Mode (Waiting for ESP32)</span>
+  <span style="font-size: 0.8rem; color: #A87B55; font-weight: 600;">Hardware-Only Mode</span>
 </div>
 """, unsafe_allow_html=True)
-        if st.sidebar.button("Reset Sensor Data to 0", use_container_width=True):
+        if st.sidebar.button("Start Simulation", use_container_width=True, type="primary"):
+            res = api.start_simulator()
+            st.toast(res.get("message", "Simulation started!"))
+            st.rerun()
+        if st.sidebar.button("Clear & Reset Sensors", use_container_width=True):
             api.reset_hardware_mode()
             st.toast("Sensors reset to OFFLINE, alerts cleared.")
             st.rerun()
 
-        if st.sidebar.button("Enable Simulated Stream", use_container_width=True):
-            st.session_state.sim_running = True
-            st.rerun()
-
-    st.sidebar.caption("Hardware Mode clears simulated records so only physical ESP32 packets show.")
+    st.sidebar.caption("Stop Simulation pauses fake data and shows only physical ESP32 readings.")
 
 st.sidebar.divider()
 
@@ -195,8 +194,30 @@ header_banner(
     ml_state=ml_state,
 )
 
-if not telemetry_up:
-    st.info("Awaiting hardware telemetry: Connect your ESP32 shelf nodes to Mosquitto (Port 1883) to begin live tracking.")
+if sim_running:
+    st.markdown("""
+<div class="mode-banner mode-banner-sim">
+  <span><strong>SIMULATION MODE ACTIVE</strong> — Streaming dynamic synthetic readings every 5s across Temperature, Humidity, and Load Cell.</span>
+  <span>Source: Edge Simulator</span>
+</div>
+""", unsafe_allow_html=True)
+else:
+    st.markdown("""
+<div class="mode-banner mode-banner-hw">
+  <span><strong>HARDWARE-ONLY MODE ACTIVE</strong> — Simulator is stopped. Displaying live readings strictly from physical ESP32 hardware.</span>
+  <span>Source: ESP32 (Port 8080 / 1883)</span>
+</div>
+""", unsafe_allow_html=True)
+
+if not telemetry_up and not sim_running:
+    with st.expander("ESP32 Hardware Connection Guide (Click to expand)", expanded=True):
+        st.markdown("""
+**To connect your physical ESP32 + DHT22 + OLED + HX711:**
+1. Open `firmware/stock_shield.ino` and set your **2.4 GHz Wi-Fi SSID & Password**.
+2. Verify `BACKEND_URL` points to your PC's Wi-Fi IP (`http://10.171.155.1:8080/api/ingest`).
+3. Ensure Windows Firewall allows inbound **TCP Port 8080** (`netsh advfirewall firewall add rule name="StockShield 8080" dir=in action=allow protocol=TCP localport=8080 profile=private`).
+4. Flash `stock_shield.ino` (Board: **ESP32 Dev Module**) and check Serial Monitor (`115200` baud) for `POST ... -> 200`.
+""")
 
 if is_manager:
     main_tabs = st.tabs(["Overview", "Employee Accounts", "Alert Logs"])
@@ -359,8 +380,8 @@ with main_tabs[0]:
                 def safe_dt(series):
                     return pd.to_datetime(series, utc=True, format="mixed")
 
-                # ─── Chart 1: Temperature vs Time (Line Chart) ───────────────
-                section_header("Temperature Over Time")
+                df_t = pd.DataFrame()
+                df_h = pd.DataFrame()
                 if env_pts:
                     df_e = pd.DataFrame(env_pts)
                     ts_col = "time" if "time" in df_e.columns else "timestamp"
@@ -369,10 +390,12 @@ with main_tabs[0]:
                     if "measurement" in df_e.columns:
                         df_t = df_e[df_e["measurement"] == "temperature"]
                         df_h = df_e[df_e["measurement"] == "humidity"]
-                    else:
-                        df_t = pd.DataFrame()
-                        df_h = pd.DataFrame()
 
+                # ─── Side-by-Side: Temperature & Humidity ────────────────────
+                g_col1, g_col2 = st.columns(2)
+
+                with g_col1:
+                    section_header("Hours vs Temperature (°C)")
                     if not df_t.empty:
                         fig_temp = go.Figure()
                         fig_temp.add_trace(go.Scatter(
@@ -380,40 +403,37 @@ with main_tabs[0]:
                             name="Temperature (°C)",
                             line=dict(color=TRACE_CORAL, width=2.5),
                             mode="lines+markers", fill="tozeroy",
-                            fillcolor="rgba(200,149,108,0.1)"
+                            fillcolor="rgba(200,149,108,0.12)"
                         ))
-                        # Add threshold lines
-                        fig_temp.add_hline(y=TEMP_MAX, line_dash="dash", line_color=TRACE_CRIMSON, annotation_text=f"Max Safe ({TEMP_MAX}°C)")
-                        fig_temp.add_hline(y=TEMP_MIN, line_dash="dash", line_color=TRACE_AMBER, annotation_text=f"Min Safe ({TEMP_MIN}°C)")
-                        fig_temp.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=300,
-                            yaxis_title="Temperature (°C)", xaxis_title="Time")
+                        fig_temp.add_hline(y=TEMP_MAX, line_dash="dash", line_color=TRACE_CRIMSON, annotation_text=f"Max ({TEMP_MAX}°C)")
+                        fig_temp.add_hline(y=TEMP_MIN, line_dash="dash", line_color=TRACE_AMBER, annotation_text=f"Min ({TEMP_MIN}°C)")
+                        fig_temp.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=290,
+                            yaxis_title="Temp (°C)", xaxis_title="Time")
                         st.plotly_chart(fig_temp, use_container_width=True)
                     else:
-                        st.info("No temperature data available.")
-                else:
-                    st.info("No environment data available.")
+                        st.info("No temperature data in this window.")
 
-                # ─── Chart 2: Humidity vs Time (Area Chart) ───────────────────
-                section_header("Humidity Over Time")
-                if env_pts and not df_h.empty:
-                    fig_hum = go.Figure()
-                    fig_hum.add_trace(go.Scatter(
-                        x=df_h[ts_col], y=df_h["value"],
-                        name="Humidity (%)",
-                        line=dict(color=TRACE_CYAN, width=2),
-                        mode="lines+markers", fill="tozeroy",
-                        fillcolor="rgba(107,143,163,0.12)"
-                    ))
-                    fig_hum.add_hline(y=HUM_MAX, line_dash="dash", line_color=TRACE_CRIMSON, annotation_text=f"Max Safe ({HUM_MAX}%)")
-                    fig_hum.add_hline(y=HUM_MIN, line_dash="dash", line_color=TRACE_AMBER, annotation_text=f"Min Safe ({HUM_MIN}%)")
-                    fig_hum.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=300,
-                        yaxis_title="Humidity (%)", xaxis_title="Time")
-                    st.plotly_chart(fig_hum, use_container_width=True)
-                else:
-                    st.info("No humidity data available.")
+                with g_col2:
+                    section_header("Hours vs Humidity (%)")
+                    if not df_h.empty:
+                        fig_hum = go.Figure()
+                        fig_hum.add_trace(go.Scatter(
+                            x=df_h[ts_col], y=df_h["value"],
+                            name="Humidity (%)",
+                            line=dict(color=TRACE_CYAN, width=2.5),
+                            mode="lines+markers", fill="tozeroy",
+                            fillcolor="rgba(107,143,163,0.14)"
+                        ))
+                        fig_hum.add_hline(y=HUM_MAX, line_dash="dash", line_color=TRACE_CRIMSON, annotation_text=f"Max ({HUM_MAX}%)")
+                        fig_hum.add_hline(y=HUM_MIN, line_dash="dash", line_color=TRACE_AMBER, annotation_text=f"Min ({HUM_MIN}%)")
+                        fig_hum.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=290,
+                            yaxis_title="Humidity (%)", xaxis_title="Time")
+                        st.plotly_chart(fig_hum, use_container_width=True)
+                    else:
+                        st.info("No humidity data in this window.")
 
                 # ─── Chart 3: Weight / Load Cell vs Time (Bar Chart) ──────────
-                section_header("Load Cell Weight Over Time")
+                section_header("Hours vs Load Cell Weight (kg)")
                 if weight_pts:
                     df_w = pd.DataFrame(weight_pts)
                     ts_col_w = "time" if "time" in df_w.columns else "timestamp"
@@ -427,11 +447,11 @@ with main_tabs[0]:
                         marker_color=TRACE_EMERALD,
                         marker_line_width=0,
                     ))
-                    fig_wt.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=300,
-                        yaxis_title="Weight (kg)", xaxis_title="Time", bargap=0.3)
+                    fig_wt.update_layout(**PLOTLY_LAYOUT_DEFAULTS, height=280,
+                        yaxis_title="Weight (kg)", xaxis_title="Time", bargap=0.25)
                     st.plotly_chart(fig_wt, use_container_width=True)
                 else:
-                    st.info("No weight/load cell data available.")
+                    st.info("No weight / load cell data in this window.")
             else:
                 st.markdown(f"""
 <div class="glass-card" style="padding: 32px 24px; text-align: center;">

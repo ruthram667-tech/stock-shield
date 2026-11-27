@@ -21,10 +21,10 @@ INFO        = "#6B8FA3"       # Cool blue-gray
 
 _CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 .stApp {
-    background-color: #F5F0EB !important;
+    background: linear-gradient(160deg, #F5F0EB 0%, #EFE9E1 100%) !important;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
     color: #2D2A26 !important;
 }
@@ -232,29 +232,57 @@ section[data-testid="stSidebar"] .stSelectbox label {
 
 /* ── KPI Metric Containers ───────────────────────────────────────────────── */
 div[data-testid="metric-container"] {
-    background: rgba(253, 252, 250, 0.72) !important;
+    background: rgba(255, 255, 255, 0.85) !important;
     backdrop-filter: blur(12px) !important;
-    border: 1px solid #E8E0D8 !important;
-    border-radius: 14px !important;
+    border: 1px solid #E6DDD3 !important;
+    border-radius: 16px !important;
     padding: 18px 20px !important;
-    box-shadow: 0 2px 12px rgba(45, 42, 38, 0.04) !important;
+    box-shadow: 0 4px 16px rgba(45, 42, 38, 0.04) !important;
+    transition: transform 0.15s ease, box-shadow 0.15s ease !important;
+}
+div[data-testid="metric-container"]:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(45, 42, 38, 0.07) !important;
 }
 div[data-testid="metric-container"] label {
     color: #7A7570 !important;
     font-family: 'Inter', sans-serif !important;
     font-size: 0.72rem !important;
-    letter-spacing: 0.04em !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.05em !important;
     text-transform: uppercase !important;
 }
 div[data-testid="metric-container"] [data-testid="stMetricValue"] {
-    color: #2D2A26 !important;
-    font-family: 'Inter', sans-serif !important;
+    color: #1F1D1A !important;
+    font-family: 'JetBrains Mono', 'Inter', sans-serif !important;
     font-size: 1.65rem !important;
     font-weight: 600 !important;
 }
 div[data-testid="metric-container"] [data-testid="stMetricDelta"] {
     font-family: 'Inter', sans-serif !important;
     font-size: 0.74rem !important;
+    font-weight: 500 !important;
+}
+
+.mode-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-radius: 12px;
+    margin-bottom: 1rem;
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+.mode-banner-sim {
+    background: rgba(107, 143, 163, 0.12);
+    border: 1px solid rgba(107, 143, 163, 0.35);
+    color: #3D5F70;
+}
+.mode-banner-hw {
+    background: rgba(91, 154, 111, 0.12);
+    border: 1px solid rgba(91, 154, 111, 0.35);
+    color: #3B734D;
 }
 
 /* ── Inputs, Buttons & Tabs ──────────────────────────────────────────────── */

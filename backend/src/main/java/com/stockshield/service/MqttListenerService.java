@@ -62,6 +62,43 @@ public class MqttListenerService implements MqttCallback {
      * ConcurrentHashMap for thread safety between MQTT listener and API threads.
      */
     private final ConcurrentHashMap<String, InventoryStatus> statusMap = new ConcurrentHashMap<>();
+    private volatile boolean simulatorEnabled = true;
+
+    public boolean isSimulatorEnabled() {
+        return simulatorEnabled;
+    }
+
+    public void setSimulatorEnabled(boolean enabled) {
+        this.simulatorEnabled = enabled;
+        telemetryRepository.setHardwareOnlyMode(!enabled);
+        publishSimulatorControl(enabled);
+    }
+
+    public void publishSimulatorControl(boolean enabled) {
+        try {
+            if (mqttClient != null && mqttClient.isConnected()) {
+                String payload = String.format("{\"enabled\":%s}", enabled);
+                MqttMessage msg = new MqttMessage(payload.getBytes());
+                msg.setQos(1);
+                msg.setRetained(true);
+                mqttClient.publish("stockshield/control/simulator", msg);
+                log.info("Published simulator control -> enabled={}", enabled);
+            }
+        } catch (MqttException e) {
+            log.warn("Failed to publish simulator control over MQTT: {}", e.getMessage());
+        }
+    }
+
+    public void resetSimulatedState() {
+        for (InventoryStatus status : statusMap.values()) {
+            if (status.getSensorReadings() != null) {
+                status.getSensorReadings().clear();
+            }
+            if (status.getSensorTimestamps() != null) {
+                status.getSensorTimestamps().clear();
+            }
+        }
+    }
 
     @PostConstruct
     public void init() {
@@ -146,6 +183,11 @@ public class MqttListenerService implements MqttCallback {
     // ─── Generic Message Handler (works for ANY sensor type) ────────────────
 
     private void handleGenericMessage(JsonNode json) {
+        String source = json.has("source") ? json.get("source").asText() : "hardware";
+        if ("simulator".equalsIgnoreCase(source) && !simulatorEnabled) {
+            return; // Ignore simulated packets when in Hardware-Only mode
+        }
+
         String tenantId = json.get("tenantId").asText();
         String locationId = json.get("locationId").asText();
         String sensorType = json.get("sensorType").asText();
@@ -154,7 +196,7 @@ public class MqttListenerService implements MqttCallback {
         // 1. Write to InfluxDB
         if ("weight".equals(sensorType) && json.has("itemId")) {
             String itemId = json.get("itemId").asText();
-            telemetryRepository.writeWeight(tenantId, locationId, itemId, value);
+            telemetryRepository.writeWeight(tenantId, locationId, itemId, value, source);
 
             // Update in-memory status for weight
             InventoryStatus status = statusMap.get(itemId);
@@ -163,7 +205,7 @@ public class MqttListenerService implements MqttCallback {
                 messagingTemplate.convertAndSend("/topic/inventory/" + itemId, status);
             }
         } else {
-            telemetryRepository.writeGeneric(tenantId, locationId, sensorType, value);
+            telemetryRepository.writeGeneric(tenantId, locationId, sensorType, value, source);
         }
 
         // 2. Update sensor readings in status map for matching locations
@@ -186,6 +228,10 @@ public class MqttListenerService implements MqttCallback {
     // ─── Legacy Message Handlers (backward compatible) ──────────────────────
 
     private void handleLegacyWeightMessage(JsonNode json) {
+        String source = json.has("source") ? json.get("source").asText() : "hardware";
+        if ("simulator".equalsIgnoreCase(source) && !simulatorEnabled) {
+            return;
+        }
         String locationId = json.get("shelfId").asText();
         String itemId = json.get("itemId").asText();
         double weight = json.get("value").asDouble();
@@ -198,7 +244,7 @@ public class MqttListenerService implements MqttCallback {
             log.warn("Received weight for unknown item: {}", itemId);
         }
 
-        telemetryRepository.writeWeight(locationId, itemId, weight);
+        telemetryRepository.writeWeight("demo-tenant", locationId, itemId, weight, source);
         updateSensor("hx711-" + locationId, "demo-tenant", locationId, "weight", weight);
     }
 

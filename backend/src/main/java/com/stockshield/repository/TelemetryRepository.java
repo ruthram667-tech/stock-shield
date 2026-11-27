@@ -32,6 +32,32 @@ public class TelemetryRepository {
     @Value("${influxdb.org}")
     private String influxOrg;
 
+    private volatile boolean hardwareOnlyMode = false;
+
+    public boolean isHardwareOnlyMode() {
+        return hardwareOnlyMode;
+    }
+
+    public void setHardwareOnlyMode(boolean hardwareOnlyMode) {
+        this.hardwareOnlyMode = hardwareOnlyMode;
+    }
+
+    private String windowForRange(String range) {
+        if (range == null) return "10s";
+        return switch (range) {
+            case "1h" -> "10s";
+            case "6h" -> "1m";
+            case "24h" -> "5m";
+            case "7d" -> "30m";
+            case "30d" -> "1h";
+            default -> "15s";
+        };
+    }
+
+    private String sourceFilter() {
+        return hardwareOnlyMode ? "|> filter(fn: (r) => r.source == \"hardware\") " : "";
+    }
+
     // ── Generic Write (works for ANY sensor type) ──────────────────────────
 
     /**
@@ -40,11 +66,17 @@ public class TelemetryRepository {
      */
     public void writeGeneric(String tenantId, String locationId,
                               String sensorType, double value) {
+        writeGeneric(tenantId, locationId, sensorType, value, "hardware");
+    }
+
+    public void writeGeneric(String tenantId, String locationId,
+                              String sensorType, double value, String source) {
         try {
             WriteApiBlocking writeApi = influxDBClient.getWriteApiBlocking();
             Point point = Point.measurement(sensorType)
                     .addTag("tenantId", tenantId)
                     .addTag("locationId", locationId)
+                    .addTag("source", source != null ? source : "hardware")
                     .addField("value", value)
                     .time(Instant.now(), WritePrecision.MS);
             writeApi.writePoint(bucket, influxOrg, point);
@@ -59,16 +91,21 @@ public class TelemetryRepository {
      * Write a weight reading — legacy method, delegates to generic.
      */
     public void writeWeight(String locationId, String itemId, double weightKg) {
-        writeWeight("demo-tenant", locationId, itemId, weightKg);
+        writeWeight("demo-tenant", locationId, itemId, weightKg, "hardware");
     }
 
     public void writeWeight(String tenantId, String locationId, String itemId, double weightKg) {
+        writeWeight(tenantId, locationId, itemId, weightKg, "hardware");
+    }
+
+    public void writeWeight(String tenantId, String locationId, String itemId, double weightKg, String source) {
         try {
             WriteApiBlocking writeApi = influxDBClient.getWriteApiBlocking();
             Point point = Point.measurement("weight")
                     .addTag("tenantId", tenantId)
                     .addTag("locationId", locationId)
                     .addTag("itemId", itemId)
+                    .addTag("source", source != null ? source : "hardware")
                     .addField("value", weightKg)
                     .time(Instant.now(), WritePrecision.MS);
             writeApi.writePoint(bucket, influxOrg, point);
@@ -98,10 +135,11 @@ public class TelemetryRepository {
                 "|> filter(fn: (r) => r._measurement == \"%s\") " +
                 "|> filter(fn: (r) => r.tenantId == \"%s\") " +
                 "|> filter(fn: (r) => r.locationId == \"%s\") " +
+                sourceFilter() +
                 "|> filter(fn: (r) => r._field == \"value\") " +
-                "|> aggregateWindow(every: 5m, fn: mean, createEmpty: false) " +
+                "|> aggregateWindow(every: %s, fn: mean, createEmpty: false) " +
                 "|> yield(name: \"mean\")",
-                bucket, range, sensorType, tenantId, locationId
+                bucket, range, sensorType, tenantId, locationId, windowForRange(range)
         );
         return executeQuery(flux);
     }
@@ -116,10 +154,11 @@ public class TelemetryRepository {
                 "|> range(start: -%s) " +
                 "|> filter(fn: (r) => r.tenantId == \"%s\") " +
                 "|> filter(fn: (r) => r.locationId == \"%s\") " +
+                sourceFilter() +
                 "|> filter(fn: (r) => r._field == \"value\") " +
-                "|> aggregateWindow(every: 5m, fn: mean, createEmpty: false) " +
+                "|> aggregateWindow(every: %s, fn: mean, createEmpty: false) " +
                 "|> yield(name: \"mean\")",
-                bucket, range, tenantId, locationId
+                bucket, range, tenantId, locationId, windowForRange(range)
         );
         return executeQuery(flux);
     }
@@ -149,10 +188,11 @@ public class TelemetryRepository {
                 "|> range(start: -%s) " +
                 "|> filter(fn: (r) => r._measurement == \"weight\") " +
                 "|> filter(fn: (r) => r.locationId == \"%s\") " +
+                sourceFilter() +
                 "|> filter(fn: (r) => r._field == \"value\") " +
-                "|> aggregateWindow(every: 5m, fn: mean, createEmpty: false) " +
+                "|> aggregateWindow(every: %s, fn: mean, createEmpty: false) " +
                 "|> yield(name: \"mean\")",
-                bucket, range, locationId
+                bucket, range, locationId, windowForRange(range)
         );
         return executeQuery(flux);
     }
@@ -163,10 +203,11 @@ public class TelemetryRepository {
                 "|> range(start: -%s) " +
                 "|> filter(fn: (r) => r._measurement == \"temperature\" or r._measurement == \"humidity\") " +
                 "|> filter(fn: (r) => r.locationId == \"%s\") " +
+                sourceFilter() +
                 "|> filter(fn: (r) => r._field == \"value\") " +
-                "|> aggregateWindow(every: 5m, fn: mean, createEmpty: false) " +
+                "|> aggregateWindow(every: %s, fn: mean, createEmpty: false) " +
                 "|> yield(name: \"mean\")",
-                bucket, range, locationId
+                bucket, range, locationId, windowForRange(range)
         );
         return executeQuery(flux);
     }

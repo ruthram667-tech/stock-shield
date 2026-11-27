@@ -53,6 +53,7 @@ public class IngestController {
             msg.put("locationId", body.get("locationId").asText());
             msg.put("sensorType", r.get("sensorType").asText());
             msg.put("value", r.get("value").asDouble());
+            msg.put("source", "hardware");
             if (body.hasNonNull("itemId")) {
                 msg.put("itemId", body.get("itemId").asText());
             }

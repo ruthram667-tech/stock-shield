@@ -24,6 +24,8 @@ INTERVAL = int(os.getenv("SIMULATOR_INTERVAL_SEC", "5"))
 CONFIG_PATH = os.getenv("SIMULATOR_CONFIG", os.path.join(os.path.dirname(__file__), "config.json"))
 
 running = True
+sim_enabled = True
+CONTROL_TOPIC = "stockshield/control/simulator"
 
 
 def signal_handler(sig, frame):
@@ -70,35 +72,35 @@ class GenericSensorSimulator:
         dt_hours = dt_seconds / 3600.0
 
         if self.is_depleting:
-            # Weight/stock depletion
-            noise = random.gauss(0, self.depletion_rate * 0.1)
-            consumed = (self.depletion_rate + noise) * dt_hours
-            if random.random() < 0.02:
-                consumed += random.uniform(0.3, 1.0)  # burst batch pick
+            # Weight/stock depletion — visible realistic changes per tick
+            noise = random.gauss(0, max(0.05, self.depletion_rate * 0.25))
+            consumed = (self.depletion_rate * (dt_seconds / 60.0)) + abs(noise) * 0.15
+            if random.random() < 0.08:
+                consumed += random.uniform(0.2, 0.8)  # simulated item pick
             self.current_value = max(0.0, self.current_value - consumed)
 
             # Auto-restock if low
             if self._restock_cooldown > 0:
                 self._restock_cooldown -= 1
-            elif self.current_value < self.full_weight * 0.15 and random.random() < 0.25:
+            elif self.current_value < self.full_weight * 0.15 and random.random() < 0.35:
                 self.current_value = self.full_weight * random.uniform(0.85, 1.0)
-                self._restock_cooldown = 12
+                self._restock_cooldown = 8
                 print(f"  📦 [Restocked] {self.location_id} {self.sensor_type} → {self.current_value:.2f}{self.unit}")
 
         else:
-            # Physical metric (temperature, pressure, pH, vibration, etc.)
-            # Periodic wave (e.g. ambient diurnal cycle)
+            # Physical metric (temperature, humidity, pressure, pH, vibration, etc.)
+            # Periodic wave + noticeable sensor jitter so live charts show dynamic movement
             self._time_offset += dt_seconds / 60.0
-            wave = 0.5 * math.sin(2 * math.pi * (self._time_offset / 1440.0))
+            wave = 1.2 * math.sin(2 * math.pi * (self._time_offset / 12.0))
 
-            # Noise + Mean reversion to target + drift
-            self.current_value += random.gauss(0, self.noise) + (wave * 0.02)
-            self.current_value += (self.target - self.current_value) * 0.02
+            effective_noise = max(self.noise, 0.35 if "temperature" in self.sensor_type else (1.4 if "humidity" in self.sensor_type else self.noise))
+            self.current_value += random.gauss(0, effective_noise) + (wave * 0.15)
+            self.current_value += (self.target - self.current_value) * 0.08
 
             # Occasional anomaly / spike
             if random.random() < self.spike_prob:
                 spike = random.uniform(self.spike_mag * 0.5, self.spike_mag)
-                direction = random.choice([1, -1]) if "ph" in self.sensor_type else 1
+                direction = random.choice([1, -1])
                 self.current_value += (direction * spike)
                 print(f"  ⚡ [{self.tenant_id}] SPIKE on {self.location_id}/{self.sensor_type}: {self.current_value:.2f} {self.unit}")
 
@@ -109,6 +111,7 @@ class GenericSensorSimulator:
             "sensorType": self.sensor_type,
             "value": round(self.current_value, 3),
             "unit": self.unit,
+            "source": "simulator",
             "ts": datetime.now(timezone.utc).isoformat()
         }
         if self.item_id:
@@ -157,8 +160,23 @@ class LocationSimulator:
 def on_connect(client, userdata, flags, rc, properties=None):
     if rc == 0:
         print(f"✅ Connected to MQTT broker at {MQTT_HOST}:{MQTT_PORT}")
+        client.subscribe(CONTROL_TOPIC, qos=1)
+        print(f"🎛️ Subscribed to control topic: {CONTROL_TOPIC}")
     else:
         print(f"❌ MQTT connection failed (code {rc})")
+
+
+def on_message(client, userdata, msg):
+    global sim_enabled
+    if msg.topic == CONTROL_TOPIC:
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+            if "enabled" in data:
+                sim_enabled = bool(data["enabled"])
+                state = "ENABLED (Streaming)" if sim_enabled else "PAUSED (Hardware-Only Mode)"
+                print(f"🎛️ Simulator control received -> {state}")
+        except Exception as e:
+            print(f"⚠️ Invalid control payload: {e}")
 
 
 def on_disconnect(client, userdata, rc, properties=None, reasonCode=None):
@@ -198,6 +216,7 @@ def main():
         protocol=mqtt.MQTTv5
     )
     client.on_connect = on_connect
+    client.on_message = on_message
     client.on_disconnect = on_disconnect
     client.reconnect_delay_set(min_delay=1, max_delay=30)
 
@@ -212,6 +231,10 @@ def main():
 
     try:
         while running:
+            if not sim_enabled:
+                time.sleep(1)
+                continue
+
             tick_count += 1
 
             for loc in locations:
@@ -234,6 +257,7 @@ def main():
                                 "value": payload_data["value"],
                                 "unit": sensor.unit,
                                 "fullWeight": sensor.full_weight,
+                                "source": "simulator",
                                 "ts": payload_data["ts"]
                             }), qos=1)
 

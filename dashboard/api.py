@@ -267,7 +267,7 @@ def fetch_generic_telemetry(tenant_id, location_id, sensor_type, range_str="24h"
 
 def fetch_telemetry(shelf_id, range_str='24h'):
     try:
-        res = requests.get(f"{API_BASE}/telemetry/{shelf_id}", params={"range": range_str}, timeout=5)
+        res = requests.get(f"{API_BASE}/telemetry/weight/{shelf_id}", params={"range": range_str}, timeout=5)
         res.raise_for_status()
         return res.json()
     except Exception:
@@ -334,14 +334,31 @@ def fetch_tenant_models(tenant_id):
         return []
 
 
-def reset_hardware_mode():
+def fetch_simulator_status():
     try:
-        res = requests.post(f"{API_BASE}/simulator/reset", timeout=10)
+        res = requests.get(f"{API_BASE}/simulator/status", timeout=5)
+        if res.status_code == 200:
+            return res.json()
+        return {"simulatorEnabled": True, "hardwareOnlyMode": False}
+    except Exception:
+        return {"simulatorEnabled": True, "hardwareOnlyMode": False}
+
+
+def start_simulator():
+    try:
+        res = requests.post(f"{API_BASE}/simulator/start", timeout=10)
         return res.json()
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
-        res.raise_for_status()
+
+def stop_simulator():
+    try:
+        res = requests.post(f"{API_BASE}/simulator/stop", timeout=10)
         return res.json()
-    except Exception:
-        return []
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+def reset_hardware_mode():
+    return stop_simulator()
