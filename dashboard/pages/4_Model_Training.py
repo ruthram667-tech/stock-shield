@@ -123,11 +123,30 @@ with tabs[0]:
 </div>
 """, unsafe_allow_html=True)
         uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
+        mapped_csv_bytes = None
         if uploaded_file is not None:
             try:
                 preview_df = pd.read_csv(uploaded_file)
                 st.dataframe(preview_df.head(5), use_container_width=True, hide_index=True)
-                st.success(f"Loaded {len(preview_df)} records: {list(preview_df.columns)}")
+                cols = list(preview_df.columns)
+                st.success(f"Loaded {len(preview_df)} records: {cols}")
+
+                # Smart column mapper so any CSV (e.g. Date_Time + Quantity_Sold) works seamlessly
+                lower_map = {c.lower().strip(): c for c in cols}
+                default_ts = next((lower_map[k] for k in ["timestamp", "ds", "date_time", "datetime", "date", "time"] if k in lower_map), cols[0])
+                default_val = next((lower_map[k] for k in ["value", "y", "quantity_sold", "quantity", "qty", "weight", "total_amount", "amount"] if k in lower_map), cols[-1])
+
+                mc1, mc2 = st.columns(2)
+                with mc1:
+                    sel_ts = st.selectbox("Timestamp Column", cols, index=cols.index(default_ts))
+                with mc2:
+                    sel_val = st.selectbox("Value Column (Numeric)", cols, index=cols.index(default_val))
+
+                norm_df = pd.DataFrame({
+                    "timestamp": preview_df[sel_ts],
+                    "value": pd.to_numeric(preview_df[sel_val], errors="coerce")
+                }).dropna()
+                mapped_csv_bytes = norm_df.to_csv(index=False).encode("utf-8")
                 uploaded_file.seek(0)
             except Exception as e:
                 st.error(f"Error reading CSV: {e}")
@@ -155,7 +174,7 @@ with tabs[0]:
                     if uploaded_file is None:
                         st.error("Select a CSV file first.")
                         st.stop()
-                    csv_bytes = uploaded_file.read()
+                    csv_bytes = mapped_csv_bytes if mapped_csv_bytes is not None else uploaded_file.read()
                     up_res = api.upload_training_csv(active_tenant_id, target_sensor, csv_bytes, uploaded_file.name)
                     st.toast(f"Imported {up_res.get('rows_imported', 0)} data points into InfluxDB!")
                     train_win = "90d"

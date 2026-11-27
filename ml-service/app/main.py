@@ -155,15 +155,28 @@ async def upload_training_csv(
         content = await file.read()
         df = pd.read_csv(io.BytesIO(content))
 
-        # Check column names
-        valid_ts = "timestamp" in df.columns or "ds" in df.columns
-        valid_val = "value" in df.columns or "y" in df.columns
+        # Auto-detect timestamp and value columns (case-insensitive)
+        col_lower = {c.lower().strip(): c for c in df.columns}
+        ts_candidates = ["timestamp", "ds", "date_time", "datetime", "date", "time", "created_at"]
+        val_candidates = ["value", "y", "quantity_sold", "quantity", "qty", "weight", "reading", "total_amount", "amount"]
 
-        if not valid_ts or not valid_val:
+        ts_col = next((col_lower[k] for k in ts_candidates if k in col_lower), None)
+        val_col = next((col_lower[k] for k in val_candidates if k in col_lower), None)
+
+        if not ts_col or not val_col:
             raise HTTPException(
                 status_code=400,
-                detail=f"CSV must contain timestamp ('timestamp' or 'ds') and value ('value' or 'y') columns. Found columns: {list(df.columns)}"
+                detail=f"CSV must contain a timestamp column and a numeric value column. Found columns: {list(df.columns)}"
             )
+
+        if ts_col != "timestamp":
+            df["timestamp"] = df[ts_col]
+        if val_col != "value":
+            df["value"] = pd.to_numeric(df[val_col], errors="coerce")
+        df = df.dropna(subset=["timestamp", "value"])
+
+        if df.empty:
+            raise HTTPException(status_code=400, detail="No valid numeric rows found after parsing timestamp and value.")
 
         rows_written = influx.write_batch(
             tenant_id=tenant_id,
@@ -178,6 +191,8 @@ async def upload_training_csv(
             "rows_imported": rows_written,
             "message": f"Successfully imported {rows_written} data points for training."
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"CSV upload failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to process CSV: {str(e)}")
