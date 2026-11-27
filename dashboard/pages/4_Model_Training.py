@@ -134,16 +134,21 @@ with tabs[0]:
                 # Smart column mapper so any CSV (e.g. Date_Time + Quantity_Sold) works seamlessly
                 lower_map = {c.lower().strip(): c for c in cols}
                 default_ts = next((lower_map[k] for k in ["timestamp", "ds", "date_time", "datetime", "date", "time"] if k in lower_map), cols[0])
-                default_val = next((lower_map[k] for k in ["value", "y", "quantity_sold", "quantity", "qty", "weight", "total_amount", "amount"] if k in lower_map), cols[-1])
+
+                # For value column, only consider columns that are actually numeric
+                numeric_cols = list(preview_df.select_dtypes(include=["number"]).columns)
+                val_priority = ["value", "y", "quantity_sold", "quantity", "qty", "weight", "total_amount", "amount"]
+                default_val = next((lower_map[k] for k in val_priority if k in lower_map and lower_map[k] in numeric_cols), numeric_cols[0] if numeric_cols else cols[-1])
 
                 mc1, mc2 = st.columns(2)
                 with mc1:
                     sel_ts = st.selectbox("Timestamp Column", cols, index=cols.index(default_ts))
                 with mc2:
-                    sel_val = st.selectbox("Value Column (Numeric)", cols, index=cols.index(default_val))
+                    val_choices = numeric_cols if numeric_cols else cols
+                    sel_val = st.selectbox("Value Column (Numeric)", val_choices, index=val_choices.index(default_val) if default_val in val_choices else 0)
 
                 norm_df = pd.DataFrame({
-                    "timestamp": preview_df[sel_ts],
+                    "timestamp": pd.to_datetime(preview_df[sel_ts], dayfirst=True, errors="coerce"),
                     "value": pd.to_numeric(preview_df[sel_val], errors="coerce")
                 }).dropna()
                 mapped_csv_bytes = norm_df.to_csv(index=False).encode("utf-8")
@@ -276,7 +281,7 @@ with tabs[1]:
                 f_points = pred_result.get("forecast", [])
                 if f_points:
                     f_df = pd.DataFrame(f_points)
-                    f_df['timestamp'] = pd.to_datetime(f_df['timestamp'])
+                    f_df['timestamp'] = pd.to_datetime(f_df['timestamp'], utc=True, format="mixed")
 
                     fig = go.Figure()
 

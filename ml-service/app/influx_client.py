@@ -107,9 +107,14 @@ class InfluxClient:
         if not ts_col or not val_col:
             raise ValueError("DataFrame must contain timestamp/ds and value/y columns")
 
+        skipped = 0
         for _, row in df.iterrows():
-            ts = pd.to_datetime(row[ts_col])
-            val = float(row[val_col])
+            try:
+                ts = pd.to_datetime(row[ts_col], dayfirst=True)
+                val = float(row[val_col])
+            except Exception:
+                skipped += 1
+                continue
             loc = str(row.get("locationId", row.get("location_id", location_id)))
 
             point = Point(sensor_type) \
@@ -118,6 +123,9 @@ class InfluxClient:
                 .field("value", val) \
                 .time(ts, WritePrecision.NS)
             points.append(point)
+
+        if skipped > 0:
+            logger.warning(f"Skipped {skipped} rows with invalid timestamp or value")
 
         if points:
             self.write_api.write(bucket=self.bucket, org=self.org, record=points)

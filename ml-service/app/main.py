@@ -170,9 +170,15 @@ async def upload_training_csv(
             )
 
         if ts_col != "timestamp":
-            df["timestamp"] = df[ts_col]
+            df["timestamp"] = pd.to_datetime(df[ts_col], dayfirst=True, errors="coerce")
+        else:
+            df["timestamp"] = pd.to_datetime(df["timestamp"], dayfirst=True, errors="coerce")
+
         if val_col != "value":
             df["value"] = pd.to_numeric(df[val_col], errors="coerce")
+        else:
+            df["value"] = pd.to_numeric(df["value"], errors="coerce")
+
         df = df.dropna(subset=["timestamp", "value"])
 
         if df.empty:
